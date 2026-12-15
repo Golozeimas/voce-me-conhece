@@ -1,7 +1,7 @@
 {
   "name": "voce-me-conhece",
   "version": "1.0.0",
-  "description": "Quiz de casal para duas pessoas no mesmo aparelho",
+  "description": "Quiz de casal em dois celulares ou no mesmo aparelho",
   "scripts": {
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "build": "tsc --noEmit && vite build",
@@ -12,11 +12,13 @@
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",
     "@fontsource-variable/fraunces": "^5.3.2",
+    "@neondatabase/serverless": "^1.2.2",
     "lucide-react": "^1.92.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

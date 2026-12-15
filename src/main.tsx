@@ -20,6 +20,8 @@ import { start, update, type Game, type Action, total } from './game'
 import { useGame } from './useGame'
 import { Quiz } from './Quiz'
 import { Results } from './Results'
+import { useRoom } from './useRoom'
+import { Waiting, Invitation } from './Room'
 import './style.css'
 
 let audio: AudioContext | undefined
@@ -68,7 +70,17 @@ function Dialog({ close, children, title }: { close: () => void; children: React
     </dialog>
   )
 }
-function Home({ play }: { play: (g: Game) => void }) {
+function Home({
+  play,
+  room,
+  online,
+  setOnline,
+}: {
+  play: (g: Game) => void
+  room: ReturnType<typeof useRoom>
+  online: boolean
+  setOnline: (v: boolean) => void
+}) {
   const [a, setA] = useState(''),
     [b, setB] = useState('')
   const [error, setError] = useState(false)
@@ -115,9 +127,33 @@ function Home({ play }: { play: (g: Game) => void }) {
             document.getElementById(!a.trim() ? 'a' : 'b')?.focus()
             return
           }
-          play(start(a, b))
+          if (online) room.create(start(a, b))
+          else play(start(a, b))
         }}
       >
+        {location.protocol !== 'file:' && (
+          <div className="modes" role="group" aria-label="Como jogar a dois">
+            <button
+              type="button"
+              aria-pressed={online}
+              disabled={room.busy}
+              onClick={() => setOnline(true)}
+            >
+              Dois celulares
+            </button>
+            <button
+              type="button"
+              aria-pressed={!online}
+              disabled={room.busy}
+              onClick={() => {
+                room.dismiss()
+                setOnline(false)
+              }}
+            >
+              Mesmo aparelho
+            </button>
+          </div>
+        )}
         <div className="names">
           {[a, b].map((v, i) => (
             <div key={i}>
@@ -144,8 +180,8 @@ function Home({ play }: { play: (g: Game) => void }) {
             Preencham os dois nomes para jogar.
           </p>
         )}
-        <button className="primary">
-          Começar o jogo <ArrowRight />
+        <button className="primary" disabled={room.busy}>
+          {online ? (room.busy ? 'Criando sala…' : 'Criar convite') : 'Começar o jogo'} <ArrowRight />
         </button>
       </form>
     </section>
@@ -174,17 +210,32 @@ function Handoff({ game, next }: { game: Game; next: () => void }) {
   )
 }
 function App() {
-  const { game: g, save, warning } = useGame()
+  const { game: local, save, warning } = useGame()
+  const room = useRoom()
+  const [online, setOnline] = useState(location.protocol !== 'file:')
+  const g = room.active ? room.snapshot?.game : local
+  const remote = !!room.pending || room.active || (!local && online)
   const [modal, setModal] = useState<'rules' | 'reset' | null>(null)
   const [sound, setSound] = useState(false)
   const main = useRef<HTMLElement>(null)
-  const page = g ? [g.index, g.phase, g.step].join('-') : 'home'
+  const page = room.pending
+    ? 'invite'
+    : g
+      ? [room.active, g.index, g.phase, g.step, room.snapshot?.joined].join('-')
+      : room.active
+        ? 'restore'
+        : 'home'
   useEffect(() => {
     if (g) main.current?.focus({ preventScroll: true })
     window.scrollTo(0, 0)
   }, [page])
   function dispatch(a: Action) {
     if (!g) return
+    if (room.active) {
+      if (sound && a.type !== 'edit') chime()
+      room.dispatch(a)
+      return
+    }
     const changed = update(g, a)
     if (sound && changed !== g && a.type !== 'edit') chime()
     save(changed)
@@ -203,7 +254,7 @@ function App() {
           Entre Nós
         </div>
         <nav>
-          {g && (
+          {(g || room.active) && !room.pending && (
             <button
               className="icon"
               title="Reiniciar partida"
@@ -230,14 +281,31 @@ function App() {
           </button>
         </nav>
       </header>
-      {warning && (
+      {warning && !remote && (
         <div role="alert" className="notice">
           {warning}
         </div>
       )}
-      <main ref={main} tabIndex={-1} key={page}>
-        {!g ? (
+      {room.error && (
+        <div className="notice" role="alert">
+          {room.error}
+        </div>
+      )}
+      {room.volatile && (
+        <div className="notice" role="alert">
+          Não feche esta aba. Não foi possível salvar o acesso à sala.
+        </div>
+      )}
+      <main ref={main} tabIndex={-1} key={page} aria-busy={room.busy}>
+        {room.pending ? (
+          <Invitation room={room} />
+        ) : room.active && (!g || room.expired || (room.waiting && g.phase !== 'score')) ? (
+          <Waiting room={room} />
+        ) : !g ? (
           <Home
+            room={room}
+            online={online}
+            setOnline={setOnline}
             play={(game) => {
               if (sound) chime()
               save(game)
@@ -248,28 +316,56 @@ function App() {
         ) : g.phase === 'handoff' ? (
           <Handoff game={g} next={() => dispatch({ type: 'next' })} />
         ) : (
-          <Results game={g} dispatch={dispatch} reset={reset} />
+          <Results
+            game={g}
+            dispatch={dispatch}
+            reset={reset}
+            spectator={!!room.waiting}
+            remote={room.active}
+          />
+        )}
+        {room.busy && room.active && (
+          <div className="sync" role="status">
+            Sincronizando…
+          </div>
         )}
         <div className="privacy">
           <LockKeyhole />
-          {warning
-            ? 'Nenhuma resposta é enviada ao servidor.'
-            : 'As respostas ficam só neste aparelho.'}
+          {remote
+            ? room.active && room.snapshot
+              ? 'Sala privada até ' +
+                new Date(room.snapshot.expires).toLocaleString('pt-BR', {
+                  dateStyle: 'short',
+                  timeStyle: 'short',
+                })
+              : 'Sala privada por 48 horas. Respostas reveladas após os palpites.'
+            : warning
+              ? 'Nenhuma resposta é enviada ao servidor.'
+              : 'As respostas ficam só neste aparelho.'}
         </div>
       </main>
       {modal === 'rules' && (
         <Dialog title="Como jogar" close={close}>
           <ol>
             <li>
-              <strong>Ela começa.</strong> Ela responde às 20 perguntas sobre si, sem mostrar a tela.
+              <strong>Ela começa.</strong>{' '}
+              {remote
+                ? 'Crie o convite e envie o link só para ela. Ela abre no celular dela e responde às 20 perguntas.'
+                : 'Ela responde às 20 perguntas sobre si, sem mostrar a tela.'}
             </li>
             <li>
-              <strong>Sua vez de adivinhar.</strong> No mesmo aparelho, tente acertar as respostas dela.
+              <strong>Sua vez de adivinhar.</strong>{' '}
+              {remote
+                ? 'Volte a este site no navegador em que criou a sala e dê seus palpites.'
+                : 'No mesmo aparelho, tente acertar as respostas dela.'}
               Só depois dos 20 palpites vocês podem comparar.
             </li>
             <li>
-              <strong>Confiram juntos.</strong> Decidam se textos diferentes valem como acerto. Cada
-              acerto vale 5 pontos. Pular, “Não sei” e “Não uso” deixam a questão inconclusiva.
+              <strong>Confiram juntos.</strong>{' '}
+              {remote
+                ? 'Quem respondeu sobre si confirma se os textos diferentes valem ponto.'
+                : 'Decidam se textos diferentes valem como acerto.'}{' '}
+              Cada acerto vale 5 pontos. Pular, “Não sei” e “Não uso” deixam a questão inconclusiva.
             </li>
             <li>
               <strong>Troquem os papéis.</strong> Você responde e ela adivinha. Quem somar mais pontos
@@ -277,8 +373,10 @@ function App() {
             </li>
           </ol>
           <p className="fine">
-            Nomes e respostas ficam neste navegador até reiniciar a partida ou limpar os dados. Quem usa
-            este aparelho pode acessá-los. Só os nomes e pontos entram no compartilhamento opcional.
+            {remote
+              ? 'Os nomes são enviados na criação. Respostas e palpites ficam no navegador até o fim de cada etapa e depois são guardados de forma criptografada no servidor. Só compartilhe o convite com quem vai jogar. Ao encerrar, a sala é apagada para ambos. Após 48 horas, o acesso expira e a limpeza diária remove a sala.'
+              : 'Nomes e respostas ficam neste navegador até reiniciar a partida ou limpar os dados. Quem usa este aparelho pode acessá-los.'}{' '}
+            Só os nomes e pontos entram no compartilhamento opcional.
           </p>
           <button onClick={close} className="primary">
             Entendi <Sparkles />
@@ -287,12 +385,18 @@ function App() {
       )}
       {modal === 'reset' && (
         <Dialog title="Reiniciar o jogo?" close={close}>
-          <p>Os nomes, as respostas e os pontos desta partida serão apagados deste navegador.</p>
+          <p>
+            {room.active
+              ? 'A sala e os dados da partida serão apagados para os dois jogadores.'
+              : 'Os nomes, as respostas e os pontos desta partida serão apagados deste navegador.'}
+          </p>
           <button
+            disabled={room.busy}
             className="primary"
             onClick={() => {
               close()
-              save(null)
+              if (room.active) room.remove()
+              else save(null)
             }}
           >
             Apagar e reiniciar

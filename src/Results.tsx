@@ -71,7 +71,13 @@ function Pairs({ game, dispatch, i, review = false }: Props & { i: number; revie
     </div>
   )
 }
-export function Results({ game, dispatch, reset }: Props & { reset: () => void }) {
+export function Results({
+  game,
+  dispatch,
+  reset,
+  spectator = false,
+  remote = false,
+}: Props & { reset: () => void; spectator?: boolean; remote?: boolean }) {
   const [feedback, setFeedback] = useState('')
   const { index, rounds, names, phase } = game
   const pending = score(rounds[index]).pending
@@ -95,7 +101,11 @@ export function Results({ game, dispatch, reset }: Props & { reset: () => void }
       <section className="card results">
         <div className="eyebrow">Rodada {index + 1} · Revisão</div>
         <h1>Vale o ponto?</h1>
-        <p>Decidam juntos se as respostas têm o mesmo sentido.</p>
+        <p>
+          {remote
+            ? 'Confira se os palpites têm o mesmo sentido das suas respostas.'
+            : 'Decidam juntos se as respostas têm o mesmo sentido.'}
+        </p>
         <Pairs game={game} dispatch={dispatch} i={index} review />
         <button className="primary" disabled={!!pending} onClick={next}>
           {pending
@@ -143,9 +153,13 @@ export function Results({ game, dispatch, reset }: Props & { reset: () => void }
               ? 'Agora ' + names[1] + ' responde e ' + names[0] + ' adivinha.'
               : 'As duas rodadas terminaram.'}
           </p>
-          <button className="primary" onClick={next}>
-            {index === 0 ? 'Começar a 2ª rodada' : 'Ver placar final'} <ArrowRight />
-          </button>
+          {spectator ? (
+            <p className="fine">{remote ? 'Aguardando ' + names[1 - index] + ' continuar…' : ''}</p>
+          ) : (
+            <button className="primary" onClick={next}>
+              {index === 0 ? 'Começar a 2ª rodada' : 'Ver placar final'} <ArrowRight />
+            </button>
+          )}
         </>
       )}
       {(final ? [0, 1] : [index]).map((i) => (
