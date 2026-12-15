@@ -8,7 +8,18 @@ const fresh = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) => x.toString(16).padStart(2, '0')).join(
     '',
   )
+export const personalPage = location.pathname.match(/^\/(responder|adivinhar)\/?$/)?.[1]
+const pageKey = personalPage ? onlineKey + ':' + personalPage : onlineKey
+const pageToken = personalPage && location.hash.slice(1)
 function getSession(): Session | null {
+  if (personalPage) {
+    if (!pageToken || !/^[a-f0-9]{32}$/.test(pageToken)) return null
+    const s: Session = { id: personalPage, token: pageToken }
+    try {
+      s.draft = JSON.parse(localStorage.getItem(pageKey) || 'null') || undefined
+    } catch {}
+    return s
+  }
   try {
     const s = JSON.parse(localStorage.getItem(onlineKey) || 'null')
     return s?.id && s?.token ? s : null
@@ -17,6 +28,7 @@ function getSession(): Session | null {
   }
 }
 function getInvitation() {
+  if (personalPage) return null
   const match = location.hash.match(/^#convite=([0-9a-f-]{36})\.([0-9a-f]{64})$/)
   return match ? { id: match[1], invite: match[2] } : null
 }
@@ -36,7 +48,7 @@ async function api(data: object) {
     method: 'POST',
     cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
+    body: JSON.stringify(personalPage ? { ...data, page: personalPage } : data),
     signal: AbortSignal.timeout(18000),
   })
   if (!response.ok) throw response.status
@@ -63,7 +75,10 @@ export function useRoom() {
     current.current = s
     setSession(s)
     try {
-      if (s) localStorage.setItem(onlineKey, JSON.stringify(s))
+      if (personalPage) {
+        if (s?.draft) localStorage.setItem(pageKey, JSON.stringify(s.draft))
+        else localStorage.removeItem(pageKey)
+      } else if (s) localStorage.setItem(onlineKey, JSON.stringify(s))
       else localStorage.removeItem(onlineKey)
     } catch {
       setVolatile(true)
@@ -107,6 +122,11 @@ export function useRoom() {
     try {
       const result = await api({ op, id: s.id, token: s.token, ...extra })
       if (op === 'remove') {
+        if (personalPage) {
+          save({ id: s.id, token: s.token })
+          location.reload()
+          return
+        }
         forget()
         return
       }
@@ -115,6 +135,12 @@ export function useRoom() {
     } catch (e) {
       if (e === 404 && op === 'remove') {
         forget()
+        return
+      }
+      if (e === 404 && personalPage) {
+        setExpired(true)
+        setError('')
+        setSnapshot(null)
         return
       }
       if (e === 404 && op !== 'join') setExpired(true)
@@ -137,7 +163,7 @@ export function useRoom() {
     if (s) void run(s, 'read', {}, quiet)
   }
   useEffect(() => {
-    const listen = () => setInvitation(getInvitation())
+    const listen = () => (personalPage ? location.reload() : setInvitation(getInvitation()))
     window.addEventListener('hashchange', listen)
     if (invitation && session?.id === invitation.id) dismiss()
     if (session && !pending) refresh()
@@ -145,12 +171,17 @@ export function useRoom() {
   }, [])
   useEffect(() => {
     if (!active || expired || pending) return
+    // Refresh completed rounds on resume without discarding a local draft.
     const poll = () => {
       if (document.visibilityState === 'visible') refresh(true)
     }
     const id = waiting ? window.setInterval(poll, 7000) : undefined
     const resume = () => {
-      if (document.visibilityState === 'visible' && (waiting || !snapshot)) refresh(true)
+      if (
+        document.visibilityState === 'visible' &&
+        (waiting || !snapshot || (personalPage && ['score', 'final'].includes(snapshot.game.phase)))
+      )
+        refresh(true)
     }
     document.addEventListener('visibilitychange', resume)
     return () => {
@@ -213,7 +244,7 @@ export function useRoom() {
     dismiss,
     forget,
     remove() {
-      if (session) return run(session, 'remove')
+      if (session) return run(session, 'remove', { revision: snapshot?.revision })
     },
     link: session?.invite
       ? location.origin + location.pathname + '#convite=' + session.id + '.' + session.invite

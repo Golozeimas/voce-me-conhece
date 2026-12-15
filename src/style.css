@@ -1127,3 +1127,58 @@ main[aria-busy='true'] button {
     max-width: 205px;
   }
 }
+.welcome {
+  width: min(100%, 545px);
+  padding: 29px 34px 30px;
+}
+.welcome h2 {
+  font-size: clamp(30px, 3vw, 39px);
+  margin-bottom: 12px;
+}
+.welcome p {
+  max-width: 420px;
+  margin: auto;
+  font-size: 17px;
+}
+.welcome small {
+  display: block;
+  margin: 19px auto 0;
+  line-height: 1.45;
+  font-size: 13px;
+}
+.welcome .eyebrow {
+  margin-bottom: 12px;
+}
+.waitingLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 22px auto 0;
+  background: #ffe6ec;
+  border-radius: 40px;
+  padding: 13px 20px;
+  font-weight: 700;
+  color: #ab1937;
+}
+.waitingLabel svg {
+  width: 18px;
+  height: 18px;
+  color: var(--red);
+}
+@media (max-width: 700px) {
+  .welcome {
+    padding: 25px 20px;
+  }
+  .welcome p {
+    font-size: 16px;
+  }
+  .welcome h2 {
+    font-size: 31px;
+  }
+  .personal .hearts {
+    max-width: 230px;
+  }
+}
+main:focus-visible {
+  outline: none;
+}

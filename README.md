@@ -1,25 +1,20 @@
 # Você me conhece?
 
-[Abra o jogo](https://voce-me-conhece.vercel.app) e escolha **Dois celulares** ou **Mesmo aparelho**. Cada pessoa responde a vinte perguntas sobre si e tenta acertar as respostas da outra. Um acerto vale cinco pontos. Questões puladas, desconhecidas e não aplicáveis ficam inconclusivas.
+Jogo privado para duas pessoas em celulares e navegadores independentes. Cada pessoa usa um link próprio. A [página pública](https://voce-me-conhece.vercel.app) não mostra os nomes ou os acessos.
 
-## Jogar à distância
+## Como jogar
 
-1. Quem adivinha primeiro informa os dois nomes, cria uma sala e envia o convite em particular.
-2. Quem recebe o convite abre o link no navegador que vai usar durante a partida, aceita e responde primeiro. O convite só pode ser aceito uma vez.
-3. O criador volta ao site pelo navegador em que criou a sala. A tela de espera consulta o servidor a cada sete segundos enquanto estiver visível. Só depois das vinte respostas a fase de palpites é liberada.
-4. Após os vinte palpites, quem respondeu sobre si confirma as equivalências de texto que o jogo não reconheceu. Conversem se houver dúvida. O criador inicia a segunda rodada na tela do resultado. Os papéis se invertem.
-5. Comparem as respostas e o placar final. O compartilhamento opcional contém o título, os nomes e os pontos.
+1. A primeira pessoa abre a página de respostas e responde às 20 perguntas sobre si. Não é necessário criar uma sala ou preencher nomes.
+2. A segunda pessoa abre a página de palpites. Se entrar antes, a tela de espera atualiza automaticamente enquanto a aba estiver visível. O servidor libera a próxima etapa somente quando recebe as 20 respostas, incluindo as puladas.
+3. Quem respondeu confirma as equivalências de texto após os 20 palpites. Cada acerto vale cinco pontos. Questões puladas, desconhecidas ou não aplicáveis são inconclusivas.
+4. Na segunda rodada os papéis se invertem. Cada pessoa continua usando o próprio link. O compartilhamento opcional contém o título, os nomes e os pontos.
 
-Cada participante deve voltar ao mesmo navegador e perfil. Não limpe os dados do site durante o jogo. Evite a navegação privada e o navegador interno de mensageiros. Se alguém perder o acesso, criem outra sala. No modo presencial, basta passar o aparelho na hora indicada.
+## Privacidade
 
-## Dados e privacidade
-
-- O modo presencial salva a partida no localStorage. Os dados não saem do navegador por iniciativa do jogo.
-- No modo online os nomes vão para a sala na criação. Os rascunhos ficam no navegador. Ao concluir cada fase, o aplicativo envia o conjunto ao servidor para validação. A API não retorna as respostas da rodada em andamento durante os palpites.
-- O convite contém uma credencial de uso único no fragmento do link. O primeiro navegador que o aceitar ganha a vaga. Cada navegador guarda seu próprio acesso no localStorage. Quem tiver acesso ao perfil poderá jogar em seu lugar.
-- O servidor guarda hashes dos acessos, dados da partida criptografados com AES-256-GCM, revisão, datas e um identificador derivado do IP por HMAC para limitar a criação de salas. A aplicação precisa decifrar os dados para comparar as respostas. Não há criptografia de ponta a ponta.
-- A sala expira 48 horas após a criação e a tarefa diária exclui as salas expiradas. Qualquer participante pode apagar a sala antes ao confirmar o reinício. Um aparelho desconectado pode reter o rascunho local. Abrir o site e voltar ao início ou apagar os dados locais remove o acesso salvo.
-- O tamanho do anel é apenas o informado pela pessoa. Confirme a medida em uma joalheria antes de comprar.
+- Os links são reutilizáveis. Quem tiver um deles pode jogar naquele papel e acessar resultados. Não os publique. A chave fica no fragmento do link e segue para a API no corpo do pedido por HTTPS. Os nomes ficam na configuração do servidor.
+- A etapa atual é um rascunho local. Para retomá-la use o mesmo navegador. Etapas enviadas são recuperadas em outros dispositivos pelo link pessoal. O servidor não inclui as respostas originais nos dados da fase de palpites.
+- O primeiro envio completo inicia o período de 48 horas. Ao expirar, a sala anterior fica inacessível e é removida na limpeza diária ou substituída pela próxima partida. Reiniciar a partida com confirmação apaga a sala para ambos. Um dispositivo desconectado pode reter seu rascunho.
+- O banco guarda hashes dos acessos e os dados da partida criptografados com AES-256-GCM. O servidor precisa decifrá-los para comparar as respostas. A criptografia não é de ponta a ponta.
 
 ## Desenvolvimento
 
@@ -32,6 +27,9 @@ Para uma nova instalação, execute `db/schema.sql` em um banco Neon separado e 
 | QUIZ_DATABASE_URL | URL PostgreSQL da função |
 | QUIZ_SECRET | 32 bytes aleatórios codificados em 64 caracteres hexadecimais |
 | CRON_SECRET | Segredo aleatório independente para a limpeza diária |
+| QUIZ_PAIR | JSON privado com id UUID aleatório, names com os dois nomes e keys com dois hashes SHA-256 em hexadecimal, na mesma ordem |
+
+Para a configuração privada, gere duas chaves independentes de 16 bytes aleatórios em hexadecimal. Calcule os hashes sobre as strings hexadecimais. Use a primeira chave no fragmento da rota `/responder` e a segunda no fragmento da rota `/adivinhar`. Guarde os links completos em particular. Para revogar acessos, substitua o identificador e os dois hashes e publique novamente. Nunca registre as chaves no repositório. O servidor aceita sessões antigas por compatibilidade, mas bloqueia a criação pública quando QUIZ_PAIR está configurada.
 
 A troca da chave de criptografia torna as salas existentes ilegíveis. Não use dados de produção para testes. O caminho da tarefa diária e as políticas do navegador ficam em `vercel.json`.
 

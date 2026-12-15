@@ -20,7 +20,7 @@ import { start, update, type Game, type Action, total } from './game'
 import { useGame } from './useGame'
 import { Quiz } from './Quiz'
 import { Results } from './Results'
-import { useRoom } from './useRoom'
+import { useRoom, personalPage } from './useRoom'
 import { Waiting, Invitation } from './Room'
 import './style.css'
 
@@ -70,22 +70,10 @@ function Dialog({ close, children, title }: { close: () => void; children: React
     </dialog>
   )
 }
-function Home({
-  play,
-  room,
-  online,
-  setOnline,
-}: {
-  play: (g: Game) => void
-  room: ReturnType<typeof useRoom>
-  online: boolean
-  setOnline: (v: boolean) => void
-}) {
-  const [a, setA] = useState(''),
-    [b, setB] = useState('')
-  const [error, setError] = useState(false)
+function Title() {
   return (
-    <section className="home">
+    <>
+      {' '}
       <Hearts />
       <h1>
         Você me{' '}
@@ -117,6 +105,93 @@ function Home({
           {total} perguntas
         </span>
       </div>
+    </>
+  )
+}
+function PersonalHome({ room, play }: { room: ReturnType<typeof useRoom>; play: () => void }) {
+  const s = room.snapshot
+  const denied = room.expired || !room.active
+  const me = s?.game.names[s.seat]
+  const other = s?.game.names[1 - s.seat]
+  const answering = s?.game.phase === 'answers'
+  return (
+    <section className="home personal">
+      <Title />
+      <div className="card welcome">
+        {denied ? (
+          <>
+            <div className="eyebrow">Partida privada</div>
+            <h2>{personalPage ? 'Confira seu link' : 'Só entre vocês dois'}</h2>
+            <p>
+              {personalPage
+                ? 'Abra o link completo que recebeu, incluindo o trecho depois de #.'
+                : 'Use seu link pessoal para entrar na partida. Cada pessoa joga no próprio celular.'}
+            </p>
+          </>
+        ) : !s ? (
+          <>
+            <h2>{room.error ? 'A conexão falhou' : 'Abrindo a partida…'}</h2>
+            {room.error && (
+              <button className="primary" onClick={() => room.refresh()}>
+                Tentar novamente
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <h2>
+              Oi, <em>{me}!</em>
+            </h2>
+            {room.waiting ? (
+              <>
+                <p>Assim que {other} enviar as 20 respostas, você poderá dar seus palpites aqui.</p>
+                <div className="waitingLabel" role="status">
+                  <Heart fill="currentColor" /> Aguardando {other}
+                </div>
+                <small>A página atualiza sozinha. Você também pode voltar pelo seu link.</small>
+              </>
+            ) : (
+              <>
+                <p>
+                  {answering
+                    ? 'Você começa! Responda às 20 perguntas sobre você. Depois, ' +
+                      other +
+                      ' vai tentar acertar no outro celular.'
+                    : other +
+                      ' já respondeu às 20 perguntas. Agora é a sua vez de adivinhar as respostas.'}
+                </p>
+                <button className="primary begin" onClick={play}>
+                  {answering ? 'Começar a responder' : 'Dar meus palpites'} <ArrowRight />
+                </button>
+                <small>
+                  Ao concluir, suas respostas vão para a sala privada. Vocês poderão compará-las após os
+                  20 palpites.
+                </small>
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  )
+}
+function Home({
+  play,
+  room,
+  online,
+  setOnline,
+}: {
+  play: (g: Game) => void
+  room: ReturnType<typeof useRoom>
+  online: boolean
+  setOnline: (v: boolean) => void
+}) {
+  const [a, setA] = useState(''),
+    [b, setB] = useState('')
+  const [error, setError] = useState(false)
+  return (
+    <section className="home">
+      <Title />
       <form
         className="card start"
         autoComplete="off"
@@ -213,18 +288,37 @@ function App() {
   const { game: local, save, warning } = useGame()
   const room = useRoom()
   const [online, setOnline] = useState(location.protocol !== 'file:')
-  const g = room.active ? room.snapshot?.game : local
-  const remote = !!room.pending || room.active || (!local && online)
+  const personal =
+    !!personalPage || (location.protocol !== 'file:' && !room.active && !room.pending && !local)
+  const g = room.active ? room.snapshot?.game : personal ? null : local
+  const [started, setStarted] = useState<string | null>(null)
+  const turn = room.snapshot?.revision + '-' + g?.phase
+  const showWelcome =
+    personal &&
+    (!g ||
+      room.expired ||
+      (g.index === 0 &&
+        g.step === 0 &&
+        ((g.phase === 'answers' && !g.rounds[0].answers[1]) ||
+          (g.phase === 'guesses' && !room.waiting && !g.rounds[0].guesses[1])) &&
+        started !== turn))
+  const begin = () => {
+    setStarted(turn)
+    if (sound) chime()
+  }
+  const remote = personal || !!room.pending || room.active || (!local && online)
   const [modal, setModal] = useState<'rules' | 'reset' | null>(null)
   const [sound, setSound] = useState(false)
   const main = useRef<HTMLElement>(null)
-  const page = room.pending
-    ? 'invite'
-    : g
-      ? [room.active, g.index, g.phase, g.step, room.snapshot?.joined].join('-')
-      : room.active
-        ? 'restore'
-        : 'home'
+  const page = showWelcome
+    ? 'welcome-' + turn
+    : room.pending
+      ? 'invite'
+      : g
+        ? [room.active, g.index, g.phase, g.step, room.snapshot?.joined].join('-')
+        : room.active
+          ? 'restore'
+          : 'home'
   useEffect(() => {
     if (g) main.current?.focus({ preventScroll: true })
     window.scrollTo(0, 0)
@@ -254,7 +348,7 @@ function App() {
           Entre Nós
         </div>
         <nav>
-          {(g || room.active) && !room.pending && (
+          {(g || room.active) && !room.pending && (!personal || !!room.snapshot?.revision) && (
             <button
               className="icon"
               title="Reiniciar partida"
@@ -297,7 +391,9 @@ function App() {
         </div>
       )}
       <main ref={main} tabIndex={-1} key={page} aria-busy={room.busy}>
-        {room.pending ? (
+        {showWelcome ? (
+          <PersonalHome room={room} play={begin} />
+        ) : room.pending ? (
           <Invitation room={room} />
         ) : room.active && (!g || room.expired || (room.waiting && g.phase !== 'score')) ? (
           <Waiting room={room} />
@@ -331,53 +427,87 @@ function App() {
         )}
         <div className="privacy">
           <LockKeyhole />
-          {remote
-            ? room.active && room.snapshot
-              ? 'Sala privada até ' +
-                new Date(room.snapshot.expires).toLocaleString('pt-BR', {
-                  dateStyle: 'short',
-                  timeStyle: 'short',
-                })
-              : 'Sala privada por 48 horas. Respostas reveladas após os palpites.'
-            : warning
-              ? 'Nenhuma resposta é enviada ao servidor.'
-              : 'As respostas ficam só neste aparelho.'}
+          {personal && !room.snapshot?.expires
+            ? 'Cada pessoa tem seu próprio link privado.'
+            : remote
+              ? room.active && room.snapshot
+                ? 'Sala privada até ' +
+                  new Date(room.snapshot.expires).toLocaleString('pt-BR', {
+                    dateStyle: 'short',
+                    timeStyle: 'short',
+                  })
+                : 'Sala privada por 48 horas. Respostas reveladas após os palpites.'
+              : warning
+                ? 'Nenhuma resposta é enviada ao servidor.'
+                : 'As respostas ficam só neste aparelho.'}
         </div>
       </main>
       {modal === 'rules' && (
         <Dialog title="Como jogar" close={close}>
-          <ol>
-            <li>
-              <strong>Ela começa.</strong>{' '}
-              {remote
-                ? 'Crie o convite e envie o link só para ela. Ela abre no celular dela e responde às 20 perguntas.'
-                : 'Ela responde às 20 perguntas sobre si, sem mostrar a tela.'}
-            </li>
-            <li>
-              <strong>Sua vez de adivinhar.</strong>{' '}
-              {remote
-                ? 'Volte a este site no navegador em que criou a sala e dê seus palpites.'
-                : 'No mesmo aparelho, tente acertar as respostas dela.'}
-              Só depois dos 20 palpites vocês podem comparar.
-            </li>
-            <li>
-              <strong>Confiram juntos.</strong>{' '}
-              {remote
-                ? 'Quem respondeu sobre si confirma se os textos diferentes valem ponto.'
-                : 'Decidam se textos diferentes valem como acerto.'}{' '}
-              Cada acerto vale 5 pontos. Pular, “Não sei” e “Não uso” deixam a questão inconclusiva.
-            </li>
-            <li>
-              <strong>Troquem os papéis.</strong> Você responde e ela adivinha. Quem somar mais pontos
-              vence. O máximo é 100 para cada um.
-            </li>
-          </ol>
-          <p className="fine">
-            {remote
-              ? 'Os nomes são enviados na criação. Respostas e palpites ficam no navegador até o fim de cada etapa e depois são guardados de forma criptografada no servidor. Só compartilhe o convite com quem vai jogar. Ao encerrar, a sala é apagada para ambos. Após 48 horas, o acesso expira e a limpeza diária remove a sala.'
-              : 'Nomes e respostas ficam neste navegador até reiniciar a partida ou limpar os dados. Quem usa este aparelho pode acessá-los.'}{' '}
-            Só os nomes e pontos entram no compartilhamento opcional.
-          </p>
+          {personal ? (
+            <>
+              <ol>
+                <li>
+                  <strong>Dois links, uma partida.</strong> Quem começa abre a página de respostas. A
+                  outra pessoa abre a de palpites no próprio celular.
+                </li>
+                <li>
+                  <strong>20 perguntas por vez.</strong> Os palpites ficam liberados depois do envio das
+                  20 respostas. Vocês podem pular qualquer pergunta.
+                </li>
+                <li>
+                  <strong>Confiram juntos.</strong> Depois dos palpites, quem respondeu sobre si confere
+                  os textos diferentes. Cada acerto vale 5 pontos.
+                </li>
+                <li>
+                  <strong>Segunda rodada.</strong> Quem adivinhou inicia a próxima rodada. Os papéis se
+                  invertem e os links continuam os mesmos.
+                </li>
+              </ol>
+              <p className="fine">
+                Só compartilhe o link com a pessoa certa. Quem tiver o link pode assumir aquele papel.
+                Rascunhos ficam neste navegador. As respostas e os palpites são enviados ao concluir
+                cada etapa e ficam criptografados no servidor. A partida dura 48 horas após o primeiro
+                envio. Os dados expirados são removidos na limpeza diária.
+              </p>
+            </>
+          ) : (
+            <>
+              {' '}
+              <ol>
+                <li>
+                  <strong>Ela começa.</strong>{' '}
+                  {remote
+                    ? 'Crie o convite e envie o link só para ela. Ela abre no celular dela e responde às 20 perguntas.'
+                    : 'Ela responde às 20 perguntas sobre si, sem mostrar a tela.'}
+                </li>
+                <li>
+                  <strong>Sua vez de adivinhar.</strong>{' '}
+                  {remote
+                    ? 'Volte a este site no navegador em que criou a sala e dê seus palpites.'
+                    : 'No mesmo aparelho, tente acertar as respostas dela.'}
+                  Só depois dos 20 palpites vocês podem comparar.
+                </li>
+                <li>
+                  <strong>Confiram juntos.</strong>{' '}
+                  {remote
+                    ? 'Quem respondeu sobre si confirma se os textos diferentes valem ponto.'
+                    : 'Decidam se textos diferentes valem como acerto.'}{' '}
+                  Cada acerto vale 5 pontos. Pular, “Não sei” e “Não uso” deixam a questão inconclusiva.
+                </li>
+                <li>
+                  <strong>Troquem os papéis.</strong> Você responde e ela adivinha. Quem somar mais
+                  pontos vence. O máximo é 100 para cada um.
+                </li>
+              </ol>
+              <p className="fine">
+                {remote
+                  ? 'Os nomes são enviados na criação. Respostas e palpites ficam no navegador até o fim de cada etapa e depois são guardados de forma criptografada no servidor. Só compartilhe o convite com quem vai jogar. Ao encerrar, a sala é apagada para ambos. Após 48 horas, o acesso expira e a limpeza diária remove a sala.'
+                  : 'Nomes e respostas ficam neste navegador até reiniciar a partida ou limpar os dados. Quem usa este aparelho pode acessá-los.'}{' '}
+                Só os nomes e pontos entram no compartilhamento opcional.
+              </p>
+            </>
+          )}
           <button onClick={close} className="primary">
             Entendi <Sparkles />
           </button>

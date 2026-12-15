@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowRight, Copy, Heart, RefreshCw, Share2, Smartphone } from 'lucide-react'
-import type { useRoom } from './useRoom'
+import { personalPage, type useRoom } from './useRoom'
 import { Hearts } from './Hearts'
 import { Results } from './Results'
 type Room = ReturnType<typeof useRoom>
@@ -137,7 +137,12 @@ export function Waiting({ room }: { room: Room }) {
               : 'Assim que ' + other + ' terminar de responder, você poderá dar seus palpites.'}
         </p>
       )}
-      <p className="fine">A tela atualiza sozinha. Se sair, volte neste mesmo navegador.</p>
+      <p className="fine">
+        A tela atualiza sozinha.{' '}
+        {personalPage
+          ? 'Se sair, volte pelo seu link pessoal.'
+          : 'Se sair, volte neste mesmo navegador.'}
+      </p>
       <button className="plain" onClick={() => room.refresh()} disabled={room.busy}>
         <RefreshCw /> Atualizar agora
       </button>

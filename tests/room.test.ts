@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
 import { handle, type Query, type Row } from '../server/room.ts'
@@ -12,6 +12,7 @@ test('Dois aparelhos com PostgreSQL, convite único, bloqueio por vez e limpeza'
   t.after(() => pg.close())
   await pg.exec(readFileSync('db/schema.sql', 'utf8'))
   const query: Query = async (statement, args) => (await pg.query<Row>(statement, args)).rows
+  delete process.env.QUIZ_PAIR
   process.env.QUIZ_SECRET = random()
   process.env.CRON_SECRET = random()
   const id = randomUUID(),
@@ -84,4 +85,44 @@ test('Dois aparelhos com PostgreSQL, convite único, bloqueio por vez e limpeza'
   assert.equal((await clean(random())).status, 405)
   assert.equal((await clean(process.env.CRON_SECRET)).status, 200)
   assert.equal((await query('SELECT * FROM quiz_rooms', [])).length, 0)
+  await t.test('Páginas pessoais, acesso por papel e tempo contado só após o envio', async () => {
+    const codes = [random().slice(0, 32), random().slice(0, 32)]
+    const names = ['Lia', 'Caio']
+    process.env.QUIZ_PAIR = JSON.stringify({
+      id: randomUUID(),
+      names,
+      keys: codes.map((k) => createHash('sha256').update(k).digest('hex')),
+    })
+    const first = { page: 'responder' },
+      second = { page: 'adivinhar' }
+    await call(codes[0], 'read', second, 404)
+    await call(codes[1], 'read', first, 404)
+    await call(host, 'create', { invite, names }, 403)
+    assert.deepEqual((await call(codes[0], 'read', first)).game.names, names)
+    assert.equal((await call(codes[1], 'read', second)).seat, 1)
+    await call(codes[1], 'submit', { ...second, revision: 0, entries: batch }, 403)
+    await call(codes[0], 'submit', { ...first, revision: 0, entries: { ...batch, 20: null } }, 400)
+    assert.equal((await query('SELECT * FROM quiz_rooms', [])).length, 0)
+    const start = await call(codes[0], 'submit', { ...first, revision: 0, entries: batch })
+    const guess = await call(codes[1], 'read', second)
+    assert.ok(guess.expires)
+    assert.deepEqual(guess.game.rounds[0].answers, {})
+    assert.equal(guess.game.phase, 'guesses')
+    await call(codes[0], 'submit', { ...first, revision: 0, entries: batch }, 409)
+    const result = await call(codes[1], 'submit', {
+      ...second,
+      revision: guess.revision,
+      entries: batch,
+    })
+    assert.equal(score(result.game.rounds[0]).points, 100)
+    await call(codes[0], 'remove', { ...first, revision: start.revision }, 409)
+    await call(codes[1], 'remove', { ...second, revision: result.revision })
+    assert.equal((await call(codes[1], 'read', second)).revision, 0)
+    await call(codes[0], 'submit', { ...first, revision: 0, entries: batch })
+    await pg.exec("UPDATE quiz_rooms SET expires_at=now()-interval '1 minute'")
+    assert.equal((await call(codes[1], 'read', second)).revision, 0)
+    const restarted = await call(codes[0], 'submit', { ...first, revision: 0, entries: batch })
+    assert.equal(restarted.game.phase, 'guesses')
+    delete process.env.QUIZ_PAIR
+  })
 })

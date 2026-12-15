@@ -1,4 +1,11 @@
-import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv } from 'node:crypto'
+import {
+  randomInt,
+  createHash,
+  createHmac,
+  randomBytes,
+  createCipheriv,
+  createDecipheriv,
+} from 'node:crypto'
 import { start, update, valid, compare, score, type Game, type Answer } from '../src/game.ts'
 import { QUESTIONS_MOCK as questions } from '../src/questions.ts'
 import { actor, type Snapshot, type Seat } from '../src/online.ts'
@@ -105,14 +112,25 @@ export async function handle(req: Request, query: Query): Promise<Response> {
       return fail(400)
     }
     if (!isObject(b)) return fail(400)
-    const { op, id, token, invite, names, revision, entries } = b
-    if (
-      typeof id !== 'string' ||
-      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id) ||
-      !secret(token)
-    )
+    const { op, token, invite, names, revision, entries, page } = b
+    const pair = process.env.QUIZ_PAIR
+      ? (JSON.parse(process.env.QUIZ_PAIR) as {
+          id: string
+          names: [string, string]
+          keys: [string, string]
+        })
+      : null
+    const personal = page === 'responder' || page === 'adivinhar'
+    const seatByPage: Seat = page === 'responder' ? 0 : 1
+    if (typeof token !== 'string' || (personal ? !/^[a-f0-9]{32}$/.test(token) : !secret(token)))
       return fail(400)
     const digest = hash(token)
+    if (personal && (!pair || pair.keys[seatByPage] !== digest)) return fail(404)
+    if (pair && !personal && (b.id === pair.id || op === 'create')) return fail(403)
+    const id = personal ? pair!.id : b.id
+    if (typeof id !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))
+      return fail(400)
+    if (personal && op !== 'read' && op !== 'submit' && op !== 'remove') return fail(400)
     if (op === 'create') {
       if (
         !secret(invite) ||
@@ -153,7 +171,35 @@ export async function handle(req: Request, query: Query): Promise<Response> {
       'SELECT * FROM quiz_rooms WHERE id=$1 AND (host_hash=$2 OR guest_hash=$2) AND expires_at>now()',
       [id, digest],
     )
+    // A private link can wait indefinitely. Only a completed first batch starts the timer.
+    if (!row && personal && pair) {
+      const game = start(...pair.names)
+      if (op === 'read') return send({ game, seat: seatByPage, revision: 0, expires: '', joined: true })
+      if (op === 'remove' && revision === 0) return send({ ok: true })
+      if (revision !== 0) return fail(409)
+      if (seatByPage !== 0 || op !== 'submit') return fail(403)
+      const next = submit(game, entries)
+      if (!next) return fail(400)
+      const [created] = await query(
+        `INSERT INTO quiz_rooms(id,host_hash,guest_hash,sealed,creator_hash,revision)
+        VALUES ($1,$2,$3,$4,'private',$5)
+        ON CONFLICT (id) DO UPDATE SET
+          sealed=excluded.sealed,revision=excluded.revision,created_at=now(),expires_at=excluded.expires_at,
+          guest_hash=excluded.guest_hash,host_hash=excluded.host_hash
+        WHERE quiz_rooms.expires_at<=now() RETURNING *`,
+        [id, pair.keys[1], pair.keys[0], seal(id, next), randomInt(1, 2000000000)],
+      )
+      return created ? send(project(created, 0)) : fail(409)
+    }
     if (!row) return fail(404)
+    if (personal && op === 'remove') {
+      if (revision !== row.revision) return fail(409)
+      const [deleted] = await query(
+        'DELETE FROM quiz_rooms WHERE id=$1 AND revision=$2 AND (host_hash=$3 OR guest_hash=$3) RETURNING id',
+        [id, revision, digest],
+      )
+      return deleted ? send({ ok: true }) : fail(409)
+    }
     const seat = row.host_hash === digest ? 1 : 0
     if (op === 'read') return send(project(row, seat))
     if (op === 'remove') {
