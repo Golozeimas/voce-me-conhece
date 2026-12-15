@@ -20,7 +20,7 @@ import { start, update, type Game, type Action, total } from './game'
 import { useGame } from './useGame'
 import { Quiz } from './Quiz'
 import { Results } from './Results'
-import { useRoom, personalPage } from './useRoom'
+import { useRoom, personalPage, quizLink } from './useRoom'
 import { Waiting, Invitation } from './Room'
 import './style.css'
 
@@ -154,7 +154,7 @@ function PersonalHome({ room, play }: { room: ReturnType<typeof useRoom>; play: 
               <>
                 <p>
                   {answering
-                    ? 'Você começa! Responda às 20 perguntas sobre você. Depois, ' +
+                    ? 'Responda às 20 perguntas sobre você. Depois, ' +
                       other +
                       ' vai tentar acertar no outro celular.'
                     : other +
@@ -292,15 +292,14 @@ function App() {
     !!personalPage || (location.protocol !== 'file:' && !room.active && !room.pending && !local)
   const g = room.active ? room.snapshot?.game : personal ? null : local
   const [started, setStarted] = useState<string | null>(null)
-  const turn = room.snapshot?.revision + '-' + g?.phase
+  const turn = room.snapshot?.revision + '-' + g?.phase + '-' + g?.index
   const showWelcome =
     personal &&
     (!g ||
       room.expired ||
-      (g.index === 0 &&
-        g.step === 0 &&
-        ((g.phase === 'answers' && !g.rounds[0].answers[1]) ||
-          (g.phase === 'guesses' && !room.waiting && !g.rounds[0].guesses[1])) &&
+      (g.step === 0 &&
+        ((g.phase === 'answers' && !g.rounds[g.index].answers[1]) ||
+          (g.phase === 'guesses' && !room.waiting && !g.rounds[g.index].guesses[1])) &&
         started !== turn))
   const begin = () => {
     setStarted(turn)
@@ -391,6 +390,15 @@ function App() {
         </div>
       )}
       <main ref={main} tabIndex={-1} key={page} aria-busy={room.busy}>
+        {personalPage && g && room.snapshot?.otherPhase && g.phase !== 'final' && (
+          <nav className="quiz-switch" aria-label="Escolher quiz">
+            {g.names.map((name, i) => (
+              <a key={i} aria-current={g.index === i ? 'page' : undefined} href={quizLink(i)}>
+                {i === room.snapshot?.seat ? 'Sobre mim' : 'Sobre ' + name}
+              </a>
+            ))}
+          </nav>
+        )}
         {showWelcome ? (
           <PersonalHome room={room} play={begin} />
         ) : room.pending ? (
@@ -416,6 +424,7 @@ function App() {
             game={g}
             dispatch={dispatch}
             reset={reset}
+            otherQuiz={room.snapshot?.otherPhase ? quizLink(1 - g.index) : undefined}
             spectator={!!room.waiting}
             remote={room.active}
           />
@@ -460,8 +469,9 @@ function App() {
                   os textos diferentes. Cada acerto vale 5 pontos.
                 </li>
                 <li>
-                  <strong>Segunda rodada.</strong> Quem adivinhou inicia a próxima rodada. Os papéis se
-                  invertem e os links continuam os mesmos.
+                  <strong>Sobre mim.</strong> Após o primeiro envio, cada pessoa pode escolher o quiz
+                  pelo nome. Os dois quizzes têm progresso próprio. O placar final aparece quando os
+                  dois terminarem.
                 </li>
               </ol>
               <p className="fine">

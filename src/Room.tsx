@@ -146,7 +146,7 @@ export function Waiting({ room }: { room: Room }) {
       <button className="plain" onClick={() => room.refresh()} disabled={room.busy}>
         <RefreshCw /> Atualizar agora
       </button>
-      {g.index === 1 && (
+      {!s.otherPhase && g.index === 1 && (
         <button className="plain" onClick={() => setPrevious(true)}>
           Ver 1ª rodada
         </button>

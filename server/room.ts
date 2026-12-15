@@ -6,7 +6,7 @@ import {
   createCipheriv,
   createDecipheriv,
 } from 'node:crypto'
-import { start, update, valid, compare, score, type Game, type Answer } from '../src/game.ts'
+import { start, update, valid, compare, complete, score, type Game, type Answer } from '../src/game.ts'
 import { QUESTIONS_MOCK as questions } from '../src/questions.ts'
 import { actor, type Snapshot, type Seat } from '../src/online.ts'
 
@@ -29,21 +29,49 @@ function seal(id: string, g: Game) {
   const body = Buffer.concat([cipher.update(JSON.stringify(g)), cipher.final()])
   return Buffer.concat([iv, cipher.getAuthTag(), body]).toString('base64')
 }
-function open(row: Row): Game {
+type StoredGame = Game & { roundVersions?: [number, number] }
+function open(row: Row): StoredGame {
   const bytes = Buffer.from(row.sealed, 'base64')
   const cipher = createDecipheriv('aes-256-gcm', key(), bytes.subarray(0, 12))
   cipher.setAAD(Buffer.from(row.id))
   cipher.setAuthTag(bytes.subarray(12, 28))
   return JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString())
 }
-function project(row: Row, seat: Seat): Snapshot {
-  const game = open(row)
-  if (game.phase === 'guesses' || game.phase === 'answers') {
-    game.rounds[game.index] = { answers: {}, guesses: {}, review: {} }
+// Old rooms contain the same two batches. Derive each phase directly from them.
+function phaseOf(round: Game['rounds'][number]): Game['phase'] {
+  if (!complete(round.answers)) return 'answers'
+  if (!complete(round.guesses)) return 'guesses'
+  return score(round).pending ? 'review' : 'score'
+}
+
+function selectQuiz(game: StoredGame, index: Seat) {
+  const phases = game.rounds.map(phaseOf)
+  game.index = index
+  game.phase = phases.every((phase) => phase === 'score') ? 'final' : phases[index]
+  return phases
+}
+
+function project(row: Row, seat: Seat, quiz?: Seat): Snapshot {
+  const stored = open(row)
+  const { roundVersions, ...game } = stored
+  const parallel = quiz !== undefined || !!roundVersions
+  let otherPhase: Game['phase'] | undefined
+  if (parallel) {
+    const phases = selectQuiz(game, quiz ?? game.index)
+    otherPhase = phases[1 - game.index]
+  }
+  for (const round of game.rounds) {
+    if (!complete(round.guesses)) {
+      round.answers = {}
+      round.guesses = {}
+      round.review = {}
+    }
   }
   return {
     game,
-    revision: row.revision,
+    revision: roundVersions?.[game.index] ?? row.revision,
+    roomRevision: row.revision,
+    otherPhase,
     seat,
     joined: !!row.guest_hash,
     expires: new Date(row.expires_at).toISOString(),
@@ -121,6 +149,7 @@ export async function handle(req: Request, query: Query): Promise<Response> {
         })
       : null
     const personal = page === 'responder' || page === 'adivinhar'
+    const quiz = personal && (b.quiz === 0 || b.quiz === 1) ? b.quiz : undefined
     const seatByPage: Seat = page === 'responder' ? 0 : 1
     if (typeof token !== 'string' || (personal ? !/^[a-f0-9]{32}$/.test(token) : !secret(token)))
       return fail(400)
@@ -177,7 +206,7 @@ export async function handle(req: Request, query: Query): Promise<Response> {
       if (op === 'read') return send({ game, seat: seatByPage, revision: 0, expires: '', joined: true })
       if (op === 'remove' && revision === 0) return send({ ok: true })
       if (revision !== 0) return fail(409)
-      if (seatByPage !== 0 || op !== 'submit') return fail(403)
+      if (quiz === 1 || seatByPage !== 0 || op !== 'submit') return fail(403)
       const next = submit(game, entries)
       if (!next) return fail(400)
       const [created] = await query(
@@ -189,7 +218,7 @@ export async function handle(req: Request, query: Query): Promise<Response> {
         WHERE quiz_rooms.expires_at<=now() RETURNING *`,
         [id, pair.keys[1], pair.keys[0], seal(id, next), randomInt(1, 2000000000)],
       )
-      return created ? send(project(created, 0)) : fail(409)
+      return created ? send(project(created, 0, quiz)) : fail(409)
     }
     if (!row) return fail(404)
     if (personal && op === 'remove') {
@@ -201,7 +230,7 @@ export async function handle(req: Request, query: Query): Promise<Response> {
       return deleted ? send({ ok: true }) : fail(409)
     }
     const seat = row.host_hash === digest ? 1 : 0
-    if (op === 'read') return send(project(row, seat))
+    if (op === 'read') return send(project(row, seat, quiz))
     if (op === 'remove') {
       await query('DELETE FROM quiz_rooms WHERE id=$1 AND (host_hash=$2 OR guest_hash=$2)', [
         id,
@@ -210,19 +239,28 @@ export async function handle(req: Request, query: Query): Promise<Response> {
       return send({ ok: true })
     }
     if (op !== 'submit') return fail(400)
-    if (revision !== row.revision) return fail(409)
     const game = open(row)
+    const parallel = personal && (quiz !== undefined || !!game.roundVersions)
+    if (parallel) {
+      selectQuiz(game, quiz ?? game.index)
+      game.roundVersions ??= [row.revision, row.revision]
+    }
+    const expected = game.roundVersions?.[game.index] ?? row.revision
+    if (revision !== expected) return fail(409)
+    if (parallel && game.phase === 'score') return fail(409)
     const showFinal = game.index === 1 && game.phase === 'score'
     if (!row.guest_hash || (!showFinal && actor(game) !== seat) || game.phase === 'final')
       return fail(403)
     const next = submit(game, entries)
     if (!next) return fail(400)
+    // A write to the other quiz must not invalidate this player's unsent draft.
+    if (game.roundVersions) game.roundVersions[game.index] = row.revision + 1
     const [saved] = await query(
       `UPDATE quiz_rooms SET sealed=$1,revision=revision+1
      WHERE id=$2 AND revision=$3 AND expires_at>now() AND (host_hash=$4 OR guest_hash=$4) RETURNING *`,
-      [seal(id, next), id, revision, digest],
+      [seal(id, next), id, row.revision, digest],
     )
-    return saved ? send(project(saved, seat)) : fail(409)
+    return saved ? send(project(saved, seat, quiz)) : fail(409)
   } catch {
     return fail(503)
   }

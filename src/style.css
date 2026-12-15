@@ -1182,3 +1182,45 @@ main[aria-busy='true'] button {
 main:focus-visible {
   outline: none;
 }
+
+.quiz-switch {
+  display: flex;
+  width: min(100%, 410px);
+  padding: 4px;
+  gap: 4px;
+  margin: 0 auto 20px;
+  border: 1px solid #f5ccd4;
+  border-radius: 18px;
+  background: #ffe8ed;
+}
+.quiz-switch a,
+.other-quiz {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+.quiz-switch a {
+  flex: 1;
+  min-height: 44px;
+  padding: 6px;
+  color: #7d3f51;
+  font-size: 15px;
+  font-weight: 700;
+  border-radius: 14px;
+}
+.quiz-switch a[aria-current] {
+  color: #bd1834;
+  background: white;
+  box-shadow: 0 2px 5px #932d4620;
+}
+.quiz-switch + .personal .hearts {
+  width: min(24vh, 215px);
+}
+.other-quiz {
+  padding: 10px 14px;
+  color: white;
+}
+main[aria-busy='true'] .quiz-switch {
+  pointer-events: none;
+}

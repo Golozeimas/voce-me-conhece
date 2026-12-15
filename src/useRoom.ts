@@ -9,7 +9,12 @@ const fresh = () =>
     '',
   )
 export const personalPage = location.pathname.match(/^\/(responder|adivinhar)\/?$/)?.[1]
-const pageKey = personalPage ? onlineKey + ':' + personalPage : onlineKey
+const selectedQuiz = new URLSearchParams(location.search).get('quiz') === '2' ? 1 : 0
+export function quizLink(index: number) {
+  return location.pathname + (index === 1 ? '?quiz=2' : '') + location.hash
+}
+const firstKey = onlineKey + ':' + personalPage
+const pageKey = personalPage ? firstKey + (selectedQuiz === 1 ? ':2' : '') : onlineKey
 const pageToken = personalPage && location.hash.slice(1)
 function getSession(): Session | null {
   if (personalPage) {
@@ -48,7 +53,7 @@ async function api(data: object) {
     method: 'POST',
     cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(personalPage ? { ...data, page: personalPage } : data),
+    body: JSON.stringify(personalPage ? { ...data, page: personalPage, quiz: selectedQuiz } : data),
     signal: AbortSignal.timeout(18000),
   })
   if (!response.ok) throw response.status
@@ -66,7 +71,9 @@ export function useRoom() {
   const current = useRef(session)
   const active = !!session
   const pending = invitation && invitation.id !== session?.id ? invitation : null
+  const scored = !!snapshot?.otherPhase && snapshot.game.phase === 'score'
   const waiting =
+    !scored &&
     snapshot &&
     !(snapshot.game.phase === 'score' && snapshot.game.index === 1) &&
     snapshot.game.phase !== 'final' &&
@@ -97,6 +104,10 @@ export function useRoom() {
     setError('')
   }
   function apply(s: Session, remote: Snapshot) {
+    if (personalPage && selectedQuiz === 1 && remote.revision === 0 && remote.seat === 0) {
+      location.replace(quizLink(0))
+      return
+    }
     const g = remote.game,
       d = s.draft
     const clean: Session = { id: s.id, token: s.token, invite: remote.joined ? undefined : s.invite }
@@ -124,6 +135,10 @@ export function useRoom() {
       if (op === 'remove') {
         if (personalPage) {
           save({ id: s.id, token: s.token })
+          try {
+            localStorage.removeItem(firstKey)
+            localStorage.removeItem(firstKey + ':2')
+          } catch {}
           location.reload()
           return
         }
@@ -175,11 +190,14 @@ export function useRoom() {
     const poll = () => {
       if (document.visibilityState === 'visible') refresh(true)
     }
-    const id = waiting ? window.setInterval(poll, 7000) : undefined
+    const id = waiting || scored ? window.setInterval(poll, 7000) : undefined
     const resume = () => {
       if (
         document.visibilityState === 'visible' &&
-        (waiting || !snapshot || (personalPage && ['score', 'final'].includes(snapshot.game.phase)))
+        (waiting ||
+          scored ||
+          !snapshot ||
+          (personalPage && ['score', 'final'].includes(snapshot.game.phase)))
       )
         refresh(true)
     }
@@ -188,7 +206,7 @@ export function useRoom() {
       clearInterval(id)
       document.removeEventListener('visibilitychange', resume)
     }
-  }, [active, waiting, expired, !!pending, snapshot?.revision])
+  }, [active, waiting, scored, expired, !!pending, snapshot?.revision])
   function create(g: Game) {
     const s = { id: crypto.randomUUID(), token: fresh(), invite: fresh() }
     void run(s, 'create', { invite: s.invite, names: g.names })
@@ -244,7 +262,8 @@ export function useRoom() {
     dismiss,
     forget,
     remove() {
-      if (session) return run(session, 'remove', { revision: snapshot?.revision })
+      if (session)
+        return run(session, 'remove', { revision: snapshot?.roomRevision ?? snapshot?.revision })
     },
     link: session?.invite
       ? location.origin + location.pathname + '#convite=' + session.id + '.' + session.invite

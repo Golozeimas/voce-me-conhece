@@ -75,9 +75,10 @@ export function Results({
   game,
   dispatch,
   reset,
+  otherQuiz,
   spectator = false,
   remote = false,
-}: Props & { reset: () => void; spectator?: boolean; remote?: boolean }) {
+}: Props & { reset: () => void; spectator?: boolean; remote?: boolean; otherQuiz?: string }) {
   const [feedback, setFeedback] = useState('')
   const { index, rounds, names, phase } = game
   const pending = score(rounds[index]).pending
@@ -146,6 +147,10 @@ export function Results({
             <RotateCcw /> Jogar de novo
           </button>
         </>
+      ) : otherQuiz ? (
+        <a href={otherQuiz} className="primary other-quiz">
+          Quiz sobre {names[1 - index]} <ArrowRight />
+        </a>
       ) : (
         <>
           <p>

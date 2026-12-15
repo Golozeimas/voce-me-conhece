@@ -123,6 +123,39 @@ test('Dois aparelhos com PostgreSQL, convite único, bloqueio por vez e limpeza'
     assert.equal((await call(codes[1], 'read', second)).revision, 0)
     const restarted = await call(codes[0], 'submit', { ...first, revision: 0, entries: batch })
     assert.equal(restarted.game.phase, 'guesses')
+    // Resume a serialized game that predates independent quizzes.
+    const aboutSecond = { ...second, quiz: 1, revision: restarted.revision }
+    const original = await call(codes[1], 'read', { ...second, quiz: 0 })
+    const other = await call(codes[1], 'read', aboutSecond)
+    assert.equal(other.game.phase, 'answers')
+    assert.deepEqual(other.game.rounds[0].answers, {})
+    await call(codes[0], 'submit', { ...aboutSecond, ...first, entries: batch }, 403)
+    const ready = await call(codes[1], 'submit', { ...aboutSecond, entries: batch })
+    assert.equal(ready.game.phase, 'guesses')
+    for (const quiz of [0, 1]) {
+      const state = await call(codes[0], 'read', { ...first, quiz })
+      assert.deepEqual(
+        state.game.rounds.map((r: { answers: unknown }) => r.answers),
+        [{}, {}],
+      )
+    }
+    const scored = await call(codes[0], 'submit', {
+      ...first,
+      quiz: 1,
+      revision: ready.revision,
+      entries: batch,
+    })
+    assert.equal(scored.game.phase, 'score')
+    assert.deepEqual(scored.game.rounds[0].answers, {})
+    const finish = await call(codes[1], 'submit', {
+      ...second,
+      quiz: 0,
+      revision: original.revision,
+      entries: batch,
+    })
+    assert.equal(finish.game.phase, 'final')
+    assert.equal(score(finish.game.rounds[1]).points, 100)
+    assert.equal(score(finish.game.rounds[0]).points, 100)
     delete process.env.QUIZ_PAIR
   })
 })
